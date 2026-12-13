@@ -10,6 +10,10 @@ from src.celery_tasks import broker as tasks_broker
 
 from src.auth  import views as auth_views
 from src.chats import views as chats_views
+from src.chats.services import remove_all_users_ws_connections
+
+from src import redis_client
+
 
 # on app start
 @asynccontextmanager
@@ -17,8 +21,8 @@ async def app_lifespan(app: FastAPI):
     # start celery broker
     # tasks_broker.app.start()
 
-    # start listen channels for ws redis pubsub
-    # await chats_views.ws_manager.pubsub_manager.start_listen_channels()
+    # clear all users ws connections in redis
+    await remove_all_users_ws_connections(redis_client.client)
     
     yield
 
@@ -50,4 +54,4 @@ app.add_middleware(
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
 
-    uvicorn.run(app, port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8000)

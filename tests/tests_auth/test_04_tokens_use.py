@@ -38,7 +38,7 @@ async def test_post_get_me_failed(
 
     # cant get me with invalid access token
     headers = {
-        "Authorization": f"Bearer {conftest.USER1_ACCESS_TOKEN+"r"}"
+        "Authorization": f"Bearer {conftest.user1_sess1.access_token + "r"}"
     }
     res = await asgi_client.get(
         auth_api_url + "me",
@@ -51,7 +51,7 @@ async def test_post_get_me_failed(
 
     # cant get me with refresh token
     headers = {
-        "Authorization": f"Bearer {conftest.USER1_REFRESH_TOKEN}"
+        "Authorization": f"Bearer {conftest.user1_sess1.refresh_token}"
     }
     res = await asgi_client.get(
         auth_api_url + "me",
@@ -68,7 +68,7 @@ async def test_post_get_me(
 ):
     # assert can get me with correct access token
     headers = {
-        "Authorization": f"Bearer {conftest.USER1_ACCESS_TOKEN}"
+        "Authorization": f"Bearer {conftest.user1_sess1.access_token}"
     }
     res = await asgi_client.get(
         auth_api_url + "me",
@@ -94,7 +94,7 @@ async def test_post_get_me_access_expired(
 ):
     # assert can't get me with expired access token
     headers = {
-        "Authorization": f"Bearer {conftest.USER1_ACCESS_TOKEN}"
+        "Authorization": f"Bearer {conftest.user1_sess1.access_token}"
     }
 
     # mock now as now + expire date

@@ -14,12 +14,17 @@ from src.config import settings
 from src.celery_tasks import broker as tasks_broker
 from src.auth import utils as auth_utils
 from tests.conftest import (
-    auth_api_url, 
+    auth_api_url, MockedWSManager
 )
 from tests.tests_auth.conftest import (
-    USER1_USERNAME, USER1_EMAIL,
-    USER2_USERNAME, USER2_EMAIL,
+    USER1_USERNAME, USER1_EMAIL, #USER1_SESSION_PUBLIC_KEY,
+    USER2_USERNAME, USER2_EMAIL, #USER2_SESSION_PUBLIC_KEY,
+    
+    USER_VALIDATION_CODE1,
+    USER_VALIDATION_CODE2,
 )
+from tests.tests_auth import conftest
+from tests.tests_chats import conftest as chats_conftest
 
 @pytest.mark.asyncio
 async def test_post_register_failed(
@@ -74,8 +79,6 @@ async def test_post_register_failed(
     print(res_data)
     assert res_data["detail"][0]["msg"] == "Value error, Password is not strong"
     
-USER_VALIDATION_CODE1 = "123CODE456"
-USER_VALIDATION_CODE2 = "123CODE457"
 
 @pytest.mark.asyncio
 async def test_post_register_registered(
@@ -95,7 +98,7 @@ async def test_post_register_registered(
             auth_api_url + "register",
             json=reg_data
         )
-        assert res.status_code == 200
+        assert res.status_code == 201
 
         # assert verification code added in redis
         hashed_user_verification_code = await redis.get(
@@ -116,7 +119,7 @@ async def test_post_register_registered(
                 auth_api_url + "register",
                 json=reg_data
             )
-            assert res.status_code == 200
+            assert res.status_code == 201
 
             # assert verification code added in redis
             hashed_user_verification_code = await redis.get(
@@ -138,15 +141,16 @@ async def test_post_register_registered(
                 auth_api_url + "register",
                 json=reg_data
             )
-            assert res.status_code == 200
+            assert res.status_code == 201
 
 @pytest.mark.asyncio
 async def test_post_register_cant_activate(
-    asgi_client: AsyncClient, db_session: AsyncSession, redis: Redis,
+    asgi_client: AsyncClient, db_session: AsyncSession, redis: Redis
 ):
     post_data = {
         "username": "username_uncorrect",
         "email": "myemail@test.com",
+        "session_public_key": conftest.user1_reg_sess.public_key,
         "code": USER_VALIDATION_CODE1,
     }
     res = await asgi_client.post(
@@ -173,6 +177,7 @@ async def test_post_register_cant_activate(
     post_data = {
         "username": USER1_USERNAME,
         "email": USER1_EMAIL,
+        "session_public_key": conftest.user1_reg_sess.public_key,
         "code": "122CODE990",
     }
     res = await asgi_client.post(
@@ -191,6 +196,7 @@ async def test_post_register_cant_activate(
         post_data = {
             "username": USER1_USERNAME,
             "email": USER1_EMAIL,
+            "session_public_key": conftest.user1_reg_sess.public_key,
             "code": USER_VALIDATION_CODE1,
         }
         res = await asgi_client.post(
@@ -209,6 +215,7 @@ async def test_post_register_cant_activate(
         post_data = {
             "username": USER2_USERNAME,
             "email": USER1_EMAIL,
+            "session_public_key": conftest.user2_reg_sess.public_key,
             "code": "122CODE990",
         }
         res = await asgi_client.post(
@@ -232,10 +239,12 @@ async def test_post_register_cant_activate(
 @pytest.mark.asyncio
 async def test_post_register_activated(
     asgi_client: AsyncClient, db_session: AsyncSession, redis: Redis,
+    ws_manager: MockedWSManager
 ):
     post_data = {
         "username": USER1_USERNAME,
         "email": USER1_EMAIL,
+        "session_public_key": conftest.user1_reg_sess.public_key,
         "code": USER_VALIDATION_CODE1,
     }
     res = await asgi_client.post(
@@ -248,8 +257,14 @@ async def test_post_register_activated(
     # get and assert return session data
     res_data = res.json()
 
-    session_id = res_data["session_id"]
-    assert session_id is not None
+    conftest.USER1_ID = res_data["user_id"]
+    conftest.user1_reg_sess.id = res_data["session_id"]
+    # conftest.USER1_REGISTER_SESSION_ID = conftest.USER1_SESSION_ID
+    print(f"sessionid1: {conftest.user1_reg_sess.id}")
+    assert conftest.user1_reg_sess.id is not None
+
+    conftest.user1_reg_sess.access_token = res_data["access_token"]
+    conftest.user1_reg_sess.refresh_token = res_data["refresh_token"]
 
     assert res_data["access_token"] is not None
     assert res_data["refresh_token"] 
@@ -283,10 +298,28 @@ async def test_post_register_activated(
 
     assert user.is_active == True
 
-    # assert user session edded in db
-    user_sessioin = await db.get_user_session(db_session, session_id, user.id)
+    # assert user session added in db
+    user_sessioin = await db.get_user_session(db_session, conftest.user1_reg_sess.id, user.id)
     assert user_sessioin is not None
     assert user_sessioin.is_main == True
+
+    # connect user1 session
+    await ws_manager.add_connection(
+        conftest.USER1_ID, conftest.user1_reg_sess.id, 
+        conftest.user1_reg_sess.websocket,
+        # chats_conftest.USER1_MAIN_SESSION_MOCKED_WEBSOCKET,
+        True
+    )
+
+    # get and assert user1 connections
+    connections = ws_manager.users_connections[conftest.USER1_ID]
+    assert connections.connections_count == 1 == len(connections.connections)
+    reg_sess_connection = connections.connections[conftest.user1_reg_sess.id]
+    assert reg_sess_connection[0] == False
+    assert reg_sess_connection[1] is conftest.user1_reg_sess.websocket
+
+    # listen ws messages 
+    await ws_manager.listen_channels(1)
 
 @pytest.mark.asyncio
 async def test_post_register_user_already_exists(

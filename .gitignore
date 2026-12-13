@@ -1,4 +1,5 @@
 __pycache__/
+.pytest_cache/
 
 .env
 .test.env
@@ -9,3 +10,4 @@ celerybeat-schedule.dat
 celerybeat-schedule.dir
 
 secrets/
+uploads/

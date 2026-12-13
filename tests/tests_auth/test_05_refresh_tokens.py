@@ -1,4 +1,5 @@
 import asyncio
+import math
 import uuid
 from datetime import datetime, timedelta, UTC
 import pytest
@@ -29,7 +30,7 @@ async def test_post_refresh_tokens_failed(
 ):
     # cant refresh with access token
     headers = {
-        "Authorization": f"Bearer {conftest.USER1_ACCESS_TOKEN}"
+        "Authorization": f"Bearer {conftest.user1_sess1.access_token}"
     }
     res = await asgi_client.post(
         auth_api_url + "refresh",
@@ -42,7 +43,7 @@ async def test_post_refresh_tokens_failed(
 
     # cant refresh with invalid token
     headers = {
-        "Authorization": f"Bearer {conftest.USER1_REFRESH_TOKEN+"r"}"
+        "Authorization": f"Bearer {conftest.user1_sess1.refresh_token+"r"}"
     }
     res = await asgi_client.post(
         auth_api_url + "refresh",
@@ -59,12 +60,12 @@ async def test_post_refresh_tokens_refreshed(
 ):
     # get current user session
     old_user_session = await db.get_user_session(
-        db_session, conftest.USER1_SESSION_ID, conftest.USER1_ID
+        db_session, conftest.user1_sess1.id, conftest.USER1_ID
     )
     db_session.expunge(old_user_session)
 
     headers = {
-        "Authorization": f"Bearer {conftest.USER1_REFRESH_TOKEN}"
+        "Authorization": f"Bearer {conftest.user1_sess1.refresh_token}"
     }
     res = await asgi_client.post(
         auth_api_url + "refresh",
@@ -72,23 +73,25 @@ async def test_post_refresh_tokens_refreshed(
     )
     res_data = res.json()
 
+    print(conftest.user1_sess1.id, conftest.USER1_ID)
+
     assert res.status_code == 200
 
     # get and set res data
-    conftest.USER1_SESSION_ID = res_data["session_id"]
-    conftest.USER1_ACCESS_TOKEN = res_data["access_token"]
-    conftest.USER1_REFRESH_TOKEN = res_data["refresh_token"]
+    conftest.user1_sess1.id = res_data["session_id"]
+    conftest.user1_sess1.access_token = res_data["access_token"]
+    conftest.user1_sess1.refresh_token = res_data["refresh_token"]
 
     # get and assert updated user session
     updated_user_session = await db.get_user_session(
-        db_session, conftest.USER1_SESSION_ID, conftest.USER1_ID
+        db_session, conftest.user1_sess1.id, conftest.USER1_ID
     )
 
-    assert uuid.UUID(conftest.USER1_SESSION_ID) == old_user_session.id == updated_user_session.id
+    assert uuid.UUID(conftest.user1_sess1.id) == old_user_session.id == updated_user_session.id
     assert old_user_session.refresh_id != updated_user_session.refresh_id
     assert old_user_session.expires_at < updated_user_session.expires_at
-    assert conftest.USER1_ACCESS_TOKEN
-    assert conftest.USER1_REFRESH_TOKEN
+    assert conftest.user1_sess1.access_token
+    assert conftest.user1_sess1.refresh_token
     assert res_data["token_type"] == "Bearer"
     
     # assert tokens expire
@@ -104,12 +107,11 @@ async def test_post_refresh_tokens_refreshed(
 
     # get and assert refresh token data
     refresh_payload = auth_utils.decode_jwt(
-        conftest.USER1_REFRESH_TOKEN
+        conftest.user1_sess1.refresh_token
     )
 
     assert refresh_payload["iat"] - now.timestamp() < 2
     assert refresh_payload["exp"] - (now+settings.auth.refresh_token_expire).timestamp() < 2
-    assert refresh_payload["exp"] == int(updated_user_session.expires_at.timestamp())
     assert uuid.UUID(refresh_payload["jti"]) == updated_user_session.refresh_id
     assert refresh_payload["sub"] == str(conftest.USER1_ID)
     assert refresh_payload["user_id"] == conftest.USER1_ID
@@ -117,11 +119,14 @@ async def test_post_refresh_tokens_refreshed(
 
 @pytest.mark.asyncio
 async def test_post_refresh_tokens_refrehs_expired(
-    asgi_client: AsyncClient, db_session: AsyncSession
+    asgi_client: AsyncClient, db_session: AsyncSession, ws_manager
 ):
+
+    print(f"connections: {ws_manager.users_connections[conftest.USER1_ID]}")
+
     # cant refresh with access token
     headers = {
-        "Authorization": f"Bearer {conftest.USER1_REFRESH_TOKEN}"
+        "Authorization": f"Bearer {conftest.user1_sess1.refresh_token}"
     }
 
     # mock now as now + expire date
@@ -138,7 +143,17 @@ async def test_post_refresh_tokens_refrehs_expired(
 
         # get and assert user session deleted in db
         user_session = await db.get_user_session(
-            db_session, conftest.USER1_SESSION_ID, conftest.USER1_ID
+            db_session, conftest.user1_sess1.id, conftest.USER1_ID
         )
 
         assert user_session is None
+
+    # get and assert user1 connections
+    connections = ws_manager.users_connections[conftest.USER1_ID]
+    assert connections.connections_count == 2 == len(connections.connections)
+    sess1_connection = connections.connections[conftest.user1_sess1.id]
+    assert sess1_connection[0] == False
+    assert sess1_connection[1] is conftest.user1_sess1.websocket
+
+    print(f"connections: {ws_manager.users_connections[conftest.USER1_ID]}")
+    

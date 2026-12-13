@@ -19,6 +19,7 @@ from redis.asyncio import Redis
 from src import database as db
 from src.database.models.user import User, UserSession
 from src.database.models.chats import PrivateChat
+from src.database.models.associations import GroupChatMember
 from src.dependecies import db_session_dependency
 from src.auth import utils as auth_utils
 from src.auth.enums import UserDBOptionsType
@@ -34,8 +35,8 @@ async def delete_expired_refresh_token(
         session_id = uuid.UUID(payload.get("session_id"))
         user_id: int = payload.get("user_id")
 
-        # delete in db
-        await db.delete_user_session(
+        # set inactive in db
+        await db.set_user_session_inactive(
             db_session, session_id,
             user_id, datetime.now(UTC),
         )
@@ -122,7 +123,7 @@ async def allow_only_unauthorized_user(
 async def allow_only_with_active_user_session(
     db_session: db_session_dependency,
     payload: dict = Depends(get_current_user_token_payload),
-):
+) -> UserSession:
     # get session id by payload data
     user_id = payload["user_id"]
     session_id = payload["session_id"]
@@ -133,10 +134,25 @@ async def allow_only_with_active_user_session(
     # no session
     if user_session is None:
         raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-                "user session is not active"
+            status.HTTP_401_UNAUTHORIZED,
+            "user session is not active"
         )  
 
+async def allow_only_with_main_user_session(
+    db_session: db_session_dependency,
+    payload: dict = Depends(get_current_user_token_payload),
+) -> UserSession:
+    # get and check active user session
+    session = await allow_only_with_active_user_session(
+        db_session, payload
+    )
+
+    # not main
+    if not session.is_main:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "user session is not main"
+        )  
 
 async def get_current_user_token_payload_from_ws(
     websocket: WebSocket
@@ -192,6 +208,16 @@ def get_current_user_from_access_token(
         db_session: db_session_dependency,
         payload: dict = Depends(get_current_user_token_payload),
     ) -> User:
+        # check token session requested
+        is_session_requested = payload.get("is_session_requested")
+
+        # requested
+        if is_session_requested:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "session is requested"
+            )  
+        
         # check token expiration
         expires_at = payload.get("exp")
 
@@ -201,7 +227,7 @@ def get_current_user_from_access_token(
                 status.HTTP_401_UNAUTHORIZED,
                 "access token is invalid"
             )
-        
+
         expires_at_dt = datetime.fromtimestamp(expires_at, UTC)
 
         now = datetime.now(UTC)
@@ -240,6 +266,9 @@ def get_current_user_from_access_token(
                 selectinload(User.private_chats_).options(
                     joinedload(PrivateChat.user1), joinedload(PrivateChat.user2)
                 ),
+                selectinload(User.group_chats).options(
+                    joinedload(GroupChatMember.group)
+                )
             )
         # sessions public keys
         elif db_options_type == UserDBOptionsType.SESSIONS_PUBLIC_KEYS:
@@ -278,7 +307,18 @@ def get_current_user_from_access_token_or_none(
         # no payload
         if payload is None:
             return None
-        
+
+
+        # check token session requested
+        is_session_requested = payload.get("is_session_requested")
+
+        # requested
+        if is_session_requested:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "session is requested"
+            )
+
         # check token expiration
         expires_at = payload.get("exp")
 
@@ -362,7 +402,17 @@ async def get_current_user_from_access_token_from_ws(
     # no payload
     if payload is None:
         return None
-    
+
+    # # check token session requested
+    # is_session_requested = payload.get("is_session_requested")
+
+    # # requested
+    # if is_session_requested:
+    #     raise HTTPException(
+    #         status.HTTP_401_UNAUTHORIZED,
+    #         "session is requested"
+    #     )
+
     # check token expiration
     expires_at = payload.get("exp")
 
@@ -431,6 +481,16 @@ async def get_current_user_from_refresh_token(
     db_session: db_session_dependency,
     payload: dict = Depends(get_current_user_token_payload),
 ) -> User:
+    # check token session requested
+    is_session_requested = payload.get("is_session_requested")
+
+    # requested
+    if is_session_requested:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "session is requested"
+        )
+    
     # check token expiration
     expires_at = payload.get("exp")
 

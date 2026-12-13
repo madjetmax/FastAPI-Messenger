@@ -16,7 +16,7 @@ from sqlalchemy.orm import (
 )
 
 from src.database.models.base import Base, get_now
-# from src.database.models.associations import ChatMemberAssociation
+from src.database.models.associations import GroupChatMember
 from src.utils.enums import UserStatus
 from src.config import settings
 
@@ -44,6 +44,7 @@ class User(Base):
     # sessions
     sessions: Mapped[list["UserSession"]] = relationship(
         back_populates="user", 
+        primaryjoin="and_(UserSession.user_id==User.id, UserSession.is_active==True, UserSession.is_requested==False)"
     )
     sessions_count: Mapped[int] = mapped_column(SmallInteger, default=0, nullable=False)
     sessions_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -57,6 +58,18 @@ class User(Base):
         # order_by="PrivateChat.updated_at.desc()",
         # back_populates="private_chats_relation",
         # lazy="selectin",
+    )
+
+    # group_chats: Mapped[list["GroupChat"]] = relationship( # type: ignore
+    #     secondary="group_chats_members",
+    #     back_populates="members",
+    #     # primaryjoin=GroupChatMember.user_id==id,
+    # )
+
+    group_chats: Mapped[list[GroupChatMember]] = relationship( # type: ignore
+        # secondary="group_chats_members",
+        # primaryjoin=GroupChatMember.user_id==id,
+        back_populates="user",
     )
 
     def __repr__(self):
@@ -90,3 +103,16 @@ class UserSession(Base):
     # user relation
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     user: Mapped["User"] = relationship(back_populates="sessions")
+
+    # states
+    is_requested: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=True
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False
+    )
+
+    def __repr__(self):
+        cls = self.__class__.__name__
+        return f"{cls}(id={self.id}, user_id={self.user_id}, is_active={self.is_active})"
+    

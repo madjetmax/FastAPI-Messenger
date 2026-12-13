@@ -7,16 +7,9 @@ from redis.asyncio import Redis
 from src.config import settings
 from src.auth import utils as auth_utils
 
-def get_uuid_code(length: int=10) -> str:
-    return ''.join(
-        random.choice(settings.auth.user_uuid_codes_alphabet) 
-        for _ in range(length)
-    )
+
 
 # user verification
-
-
-
 async def set_user_verification(username: str, hashed_code: str, redis: Redis):
     # set based on username with expiration
     key = f"user_verification:{username}"
@@ -33,7 +26,9 @@ async def get_user_verification_code(username: str, redis: Redis) -> str | None:
 async def user_verification_tries_exceeded(username: str, redis: Redis) -> bool:
     # increase by username
     key = f"user_verification_tries:{username}"
-    count: int = await redis.incrby(key)
+    count: int = await redis.incr(key)
+
+    print(f"settings.auth.user_verification_tries_ttl: {settings.auth.user_verification_tries_ttl}")
 
     # set expiration for counter
     await redis.expire(
@@ -176,6 +171,19 @@ async def get_user_sessions_public_keys(user_id: int, redis: Redis) -> dict[uuid
 
     return user_sessions_public_keys
 
+async def get_user_session_public_key(user_id: int, session_id: uuid.UUID, redis: Redis) -> bytes | None:
+    # get from set by user_id and session_id
+    key = f"user_sessions_public_keys:{user_id}"
+    public_key = await redis.hget(key, str(session_id))
+
+    return public_key    
+
+async def is_user_session_cached(user_id: int, session_id: uuid.UUID, redis: Redis) -> bool:
+    # get from set by user_id and session_id
+    key = f"user_sessions_public_keys:{user_id}"
+    return await redis.hexists(key, str(session_id))
+
+# adding
 async def add_user_sessions_public_keys(user_id: int, sessions_public_keys: dict[uuid.UUID, bytes], redis: Redis):
     # add to hash table by user_id
     key = f"user_sessions_public_keys:{user_id}"
@@ -193,21 +201,8 @@ async def add_user_sessions_public_keys(user_id: int, sessions_public_keys: dict
         # excecute all with pipline
         await pipe.execute()
 
-
-
-async def add_user_new_unread_sessions_public_keys(user_id: int, new_users_sessions_public_keys: dict[int, list], redis: Redis):
-    # add to hast table by user_id
-    key = f"user_unread_sessions_public_keys:{user_id}"
-
-    # set redis pipeline
-    async with redis.pipeline(transaction=True) as pipe:
-        # loop users and add new sessions public keys
-        for user2_id, new_sessions in new_users_sessions_public_keys.items():
-            # set new sessions in hash table by user2 
-            await pipe.hset(
-                key, key=str(user2_id), 
-                value=json.dumps(new_sessions) 
-            )
-
-        # excecute all with pipline
-        await pipe.execute()
+# removing
+async def remove_user_session_public_key(user_id: int, session_id: uuid.UUID, redis: Redis):
+    # remove from hash table by user_id
+    key = f"user_sessions_public_keys:{user_id}"
+    await redis.hdel(key, str(session_id))

@@ -23,9 +23,10 @@ class RedisPubSubManager:
     
     # channels
     async def publish(self, channel_id: str, message: str):
-        print("publishing:", message, "to:", f"{self.CHANNELS_PREFIX}{channel_id}")
-
+        print(f"publishing: {message} to: {channel_id}")
+        print(self.pubsub.channels)
         await self.redis.publish(f"{self.CHANNELS_PREFIX}{channel_id}", message)
+        
     async def unsubscribe_all_channels(self):
         logger.info("unsubscribing all channels")
         # unsubscrite all channels
@@ -47,11 +48,12 @@ class RedisPubSubManager:
         # unsubcribe with pubsub
         await self.pubsub.unsubscribe(f"{self.CHANNELS_PREFIX}{channel_id}")       
         logger.info("unsubscribed channel: %s", channel_id)
+        print(f"unsubscribed channel: {channel_id}", await self.redis.pubsub_channels())
 
     # listening
     def start_listen_channels(self):
-        # create and add listener task
-        if self._listen_channels_task is None:
+        # create and start listener task
+        if self._listen_channels_task is None or self._listen_channels_task.done():
             self._listen_channels_task = asyncio.create_task(
                 self._listen_channels()
             )
@@ -63,11 +65,10 @@ class RedisPubSubManager:
             async with asyncio.TaskGroup() as tg:
                 # loop messages in pubsub
                 async for message in self.pubsub.listen():
-                    print("pubsub message:", message)
                     message_type = message.get("type")
 
-                    # skip subscribe message
-                    if message_type == WSRedisPubSubMessageType.SUBSCRIBE:
+                    # skip subscribe and unsubscribe messages
+                    if message_type in (WSRedisPubSubMessageType.SUBSCRIBE, WSRedisPubSubMessageType.UNSUBSCRIBE):
                         continue
 
                     message_data: dict = json.loads(message.get("data", "{}"))

@@ -23,3 +23,10 @@ class DBPrivateChatAlreadyExistsError(Exception):
 
 class DBPrivateChatDoesnotExists(Exception):
     pass
+
+class DBGroupChatDoesnotExists(Exception):
+    pass
+
+class MaxBodySizeException(Exception):
+    def __init__(self, body_len: str):
+        self.body_len = body_len

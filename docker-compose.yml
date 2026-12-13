@@ -1,0 +1,61 @@
+version: '3.8'
+
+services:
+  backend:
+    build: .
+    
+    ports:
+      - "8000:8000"
+    volumes: 
+      - .:/web
+    environment:
+      - REDIS_CLIENT_HOST=redis
+      - REDIS_CLIENT_PORT=6379
+      - DB_HOST=pg
+      - DB_PORT=5432
+      - DB_NAME=messenger_db
+      - DB_USER=user
+      - DB_PASSWORD=password
+    depends_on:
+      redis:
+        condition: service_healthy
+
+      pg:
+        condition: service_healthy
+
+
+  redis:
+    image: redis:alpine
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [ "CMD", "redis-cli", "--raw", "incr", "ping" ]
+  
+  pg:
+    image: postgres:16.4
+    environment:
+      POSTGRES_DB: messenger_db
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+    volumes:
+        - pg_data:/var/lib/postgresql/data/
+
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-q", "-d", "messenger_db", "-U", "user" ]
+      interval: 10s
+      timeout: 5s
+      retries: 2
+
+  # pgadmin:
+  #   image: dpage/pgadmin4:latest
+  #   environment:
+  #     PGADMIN_DEFAULT_EMAIL: admin@admin.org
+  #     PGADMIN_DEFAULT_PASSWORD: admin
+  #     PGADMIN_CONFIG_SERVER_MODE: 'False'
+  #   depends_on:
+  #     pg:
+  #       condition: service_healthy
+
+volumes:
+  redis_data:
+  pg_data: 

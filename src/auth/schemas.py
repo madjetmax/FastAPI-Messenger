@@ -10,6 +10,7 @@ from src.validators import (
     validate_first_name, validate_username,
     validate_password
 )
+from src.chats import schemas as chats_schemas
 
 class UserRegister(BaseModel):
     first_name: str = Field(
@@ -81,6 +82,11 @@ class UserDataUpdate(BaseModel):
         max_length=settings.auth.username_max_len, 
     )
 
+    telegram_profile: str = Field(
+        min_length=settings.auth.telegram_profile_min_len,
+        max_length=settings.auth.telegram_profile_max_len,
+    )
+
     @field_validator('first_name')
     @classmethod
     def first_name_validator(cls, value: str) -> str:
@@ -93,18 +99,33 @@ class UserDataUpdate(BaseModel):
     def username_validator(cls, value: str) -> str:
         validate_username(value)
         return value
+
+
+    @field_validator('telegram_profile')
+    @classmethod
+    def telegram_profile_validator(cls, value: str) -> str:
+        validate_username(value)
+        return value
+
+    
     
 
 class UserSessionData(BaseModel):
     session_id: UUID7
     user_id: int
     
-    access_token: str
-    access_token_expires_at_seconds: int
-    refresh_token: str
-    refresh_token_expires_at_seconds: int
+    access_token: str | None
+    access_token_expires_at_seconds: int | None
+    refresh_token: str | None
+    refresh_token_expires_at_seconds: int | None
+
+    is_requested: bool
 
     token_type: str = "Bearer"
+
+class GetUsersSessions(BaseModel):
+    # users_ids: list[int]
+    field: str
 
 class ResetPasswordRequest(BaseModel):
     username: str
@@ -136,3 +157,8 @@ class ResetEmail(BaseModel):
     code: str = Field(
         min_length=10, max_length=10, 
     )
+
+class NewSessionTransferData(BaseModel):
+    groups_keys: dict[int, chats_schemas.GroupKeyData] # group id: key
+    user_session: UserSessionData | None = None
+    main_session_public_key: str | None = None

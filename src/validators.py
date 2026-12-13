@@ -3,6 +3,7 @@ from fastapi import HTTPException
 from fastapi import status
 
 from src.config import settings
+from src import exceptions
 
 usernames_pattern = re.compile(
     rf'^(?=.*[a-z])[A-Za-z\d_.-]{{{settings.auth.username_min_len},{settings.auth.username_max_len}}}$'
@@ -13,6 +14,9 @@ def validate_username(username: str):
         raise ValueError(
             "Username is invalid"
         )
+
+def telegram_profile_validator(value: str):
+    ...
 
 def validate_first_name(name: str):
     clear_name = name.lower().strip()
@@ -42,3 +46,14 @@ def validate_password(password: str):
         )
     
     return True
+
+
+class MaxBodySizeValidator:
+    def __init__(self, max_size: int):
+        self.body_len = 0
+        self.max_size = max_size
+
+    def __call__(self, chunk: bytes):
+        self.body_len += len(chunk)
+        if self.body_len > self.max_size:
+            raise exceptions.MaxBodySizeException(body_len=self.body_len)

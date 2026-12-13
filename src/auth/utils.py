@@ -1,11 +1,18 @@
 from datetime import datetime, timedelta, UTC
 import uuid
 import uuid_utils
+import random
 from passlib.context import CryptContext
 import jwt
 from src.config import settings
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+def get_uuid_code(length: int=10) -> str:
+    return ''.join(
+        random.choice(settings.auth.user_uuid_codes_alphabet) 
+        for _ in range(length)
+    )
 
 def encode_jwt(
     payload: dict,

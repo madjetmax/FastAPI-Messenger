@@ -2,7 +2,7 @@ import time
 from typing import Annotated
 from contextlib import suppress
 from datetime import datetime, UTC, timedelta
-
+import uuid
 from logging import getLogger
 from fastapi import APIRouter, Depends, status, HTTPException
 from fastapi import Request, Form, Header
@@ -22,6 +22,7 @@ from src.utils.enums import WSMessageType, UserSessionsAction
 
 from src.auth import schemas
 from src.auth import utils as auth_utils
+from src.auth.utils import get_uuid_code
 from src.utils import time_utils
 from src.auth.jwt_bearer import (
     get_current_user_from_access_token,
@@ -31,9 +32,9 @@ from src.auth.jwt_bearer import (
 
     allow_only_unauthorized_user,
     allow_only_with_active_user_session,
+    allow_only_with_main_user_session,
 )
 from src.auth.services import (
-    get_uuid_code,
     # user verificaion
     set_user_verification,
     get_user_verification_code,
@@ -53,9 +54,13 @@ from src.auth.services import (
     email_reset_tries_exceeded,
     delete_user_email_reset,
 
-    # getting user private keys
+    # getting user public keys
     get_user_sessions_public_keys,
     add_user_sessions_public_keys,
+    remove_user_session_public_key,
+)
+from src.chats.services import (
+    remove_user_ws_connection
 )
 from src.chats import views as chats_views
 from src.chats import schemas as chats_schemas
@@ -79,38 +84,18 @@ async def get_created_user_session_with_tokens(
     db_session: AsyncSession, user: User, 
     session_ip: str, user_agent: str,
     public_key_bytes: bytes,
-    session_is_main: bool = False,
 ) -> schemas.UserSessionData:
     # create session uuids
     session_id = auth_utils.create_uuid()
-    access_id = auth_utils.create_uuid()
     refresh_id = auth_utils.create_uuid()
 
     # get utc now
     now = datetime.now(UTC)
 
-    # create jwt tokens to login user
-    access_token = auth_utils.create_token(
-        auth_utils.ACCESS_TOKEN_TYPE,
-        now, now + settings.auth.access_token_expire,
-        sub=str(user.id),
-        jti=str(access_id),
-        session_id=str(session_id),
-        user_id=user.id,
-    )
-
-    refresh_token = auth_utils.create_token(
-        auth_utils.REFRESH_TOKEN_TYPE,
-        now, now + settings.auth.refresh_token_expire,
-        sub=str(user.id),
-        jti=str(refresh_id),
-        session_id=str(session_id),
-        user_id=user.id,
-    )
-
+    
     # create user session in db
     try:
-        await db.create_user_session(
+        added_session, sessions_count = await db.create_user_session(
             db_session, 
             user_session_id=session_id,
             refresh_id=refresh_id,
@@ -120,7 +105,6 @@ async def get_created_user_session_with_tokens(
             ip=session_ip,
             user_agent=user_agent,
             now=datetime.now(UTC),
-            is_main=session_is_main
         )
         logger.info(
             "created user session user_id: %s session_id: %s refresh_id: %s", 
@@ -137,14 +121,48 @@ async def get_created_user_session_with_tokens(
     print(int(now.timestamp()))
     print(int((now + settings.auth.access_token_expire).timestamp()))
 
+    # if is_session_requested:
+    #     access_token = None
+    #     refresh_token = None
+    #     access_token_expires_at = None
+    #     refresh_token_expires_at = None
+
+    # # create jwt tokens to login user
+    # else:
+    access_id = auth_utils.create_uuid()
+    access_token_expires_at = int((now+settings.auth.access_token_expire).timestamp())
+    access_token = auth_utils.create_token(
+        auth_utils.ACCESS_TOKEN_TYPE,
+        now, now + settings.auth.access_token_expire,
+        sub=str(user.id),
+        jti=str(access_id),
+        session_id=str(session_id),
+        user_id=user.id,
+        is_session_main=added_session.is_main,
+        is_session_requested=added_session.is_requested,
+    )
+
+    refresh_token_expires_at = int((now+settings.auth.refresh_token_expire).timestamp())
+    refresh_token = auth_utils.create_token(
+        auth_utils.REFRESH_TOKEN_TYPE,
+        now, now + settings.auth.refresh_token_expire,
+        sub=str(user.id),
+        jti=str(refresh_id),
+        session_id=str(session_id),
+        user_id=user.id,
+        is_session_main=added_session.is_main,
+        is_session_requested=added_session.is_requested,
+    )
+
     # return tokens and other data as model
     return schemas.UserSessionData(
         session_id=str(session_id),
         user_id=user.id,
         access_token=access_token,
-        access_token_expires_at_seconds=int((now+settings.auth.access_token_expire).timestamp()),
+        access_token_expires_at_seconds=access_token_expires_at,
         refresh_token=refresh_token,
-        refresh_token_expires_at_seconds=int((now+settings.auth.refresh_token_expire).timestamp()),
+        refresh_token_expires_at_seconds=refresh_token_expires_at,
+        is_requested=added_session.is_requested
     )
 
 # register
@@ -303,7 +321,6 @@ async def post_register_verification(
         db_session, user, 
         request.client.host, user_agent,
         data.session_public_key.encode(),
-        True
     )
 
 # login
@@ -342,7 +359,7 @@ async def validate_user_login(
     
     return user
 
-@router.post("/login", response_model=schemas.UserSessionData, 
+@router.post("/login", 
 dependencies=[Depends(allow_only_unauthorized_user)])
 async def post_login(
     request: Request,
@@ -352,6 +369,7 @@ async def post_login(
     logged_in_user: User = Depends(validate_user_login),
     user_agent: str = Header(None, alias='User-Agent'),
 ):
+    print(1111)
     print(logged_in_user.id, login_data.session_public_key)
 
     user_session = await get_created_user_session_with_tokens(
@@ -359,38 +377,67 @@ async def post_login(
         request.client.host, user_agent,
         login_data.session_public_key.encode()
     )
+    print(2222)
 
-
-    # cache session data in redis
-    await add_user_sessions_public_keys(
-        logged_in_user.id, {
-            user_session.session_id: login_data.session_public_key.encode()
-        }, redis
-    )
-
-    # send new session added in ws manager
-    ws_message = chats_schemas.WSMessage(
-        type=WSMessageType.USER_SESSIONS,
-        from_user=chats_schemas.User(
-            id=logged_in_user.id,
-            username=logged_in_user.username,
-            first_name=logged_in_user.first_name,
-            last_name=logged_in_user.last_name,
-            session_id=str(user_session.session_id),
-            sessions_public_keys={ 
-                user_session.session_id: login_data.session_public_key.encode()
-            }
-        ),
-        user_sessions_action=UserSessionsAction.NEW_SESSION
-    )
-    print("ws_message model:", ws_message)
+    print(user_session.session_id, user_session.is_requested)
+    # session is requested, send to main session to accept
+    if user_session.is_requested:
+        # send new session requested in ws manager to main session
+        ws_message = chats_schemas.WSMessage(
+            type=WSMessageType.USER_SESSIONS,
+            from_user=chats_schemas.User(
+                id=logged_in_user.id,
+                username=logged_in_user.username,
+                first_name=logged_in_user.first_name,
+                last_name=logged_in_user.last_name,
+                session_id=str(user_session.session_id),
+                sessions_public_keys={ 
+                    user_session.session_id: login_data.session_public_key.encode()
+                }
+            ),
+            user_sessions_action=UserSessionsAction.SESSION_ACTIVATION_REQUEST
+        )
+        print("ws_message model requested:", ws_message)
     
-    await chats_views.ws_manager.handle_sender_message(
-        logged_in_user, user_session.session_id, ws_message, db_session, redis
-    )
+        await chats_views.ws_manager.handle_sender_message(
+            logged_in_user, user_session.session_id, ws_message, db_session, redis
+        )
+        # return {
+        #     "status": "requested",
+        #     "session_id": user_session.session_id
+        # }
+
+    # session is accepted, not requested
+    else:
+        # cache session data in redis
+        await add_user_sessions_public_keys(
+            logged_in_user.id, {
+                user_session.session_id: login_data.session_public_key.encode()
+            }, redis
+        )
+
+        # send new session added in ws manager
+        ws_message = chats_schemas.WSMessage(
+            type=WSMessageType.USER_SESSIONS,
+            from_user=chats_schemas.User(
+                id=logged_in_user.id,
+                username=logged_in_user.username,
+                first_name=logged_in_user.first_name,
+                last_name=logged_in_user.last_name,
+                session_id=str(user_session.session_id),
+                sessions_public_keys={ 
+                    user_session.session_id: login_data.session_public_key.encode()
+                }
+            ),
+            user_sessions_action=UserSessionsAction.NEW_SESSION
+        )
+        print("ws_message model:", ws_message)
+
+        await chats_views.ws_manager.handle_sender_message(
+            logged_in_user, user_session.session_id, ws_message, db_session, redis
+        )
 
     return user_session
-
 
 # refresh
 @router.post(
@@ -400,16 +447,17 @@ async def post_login(
 async def post_refresh_tokens(
     request: Request,
     db_session: db_session_dependency,
+    redis: redis_dependency,
     user: User = Depends(get_current_user_from_refresh_token),
     payload: dict = Depends(get_current_user_token_payload),
     user_agent: str = Header(None, alias='User-Agent'),
 ):
     # get user session data from payload
     session_id = payload.get("session_id")
+    is_session_main = payload.get("is_session_main")
     refresh_id = payload.get("jti")
     new_access_id = auth_utils.create_uuid()
     new_refresh_id = auth_utils.create_uuid()
-
 
     # get utc not
     now = datetime.now(UTC)
@@ -421,6 +469,8 @@ async def post_refresh_tokens(
         jti=str(new_access_id),
         session_id=str(session_id),
         user_id=user.id,
+        is_session_main=is_session_main,
+        is_session_requested=False,
     )
 
     refresh_token = auth_utils.create_token(
@@ -430,6 +480,8 @@ async def post_refresh_tokens(
         jti=str(new_refresh_id),
         session_id=str(session_id),
         user_id=user.id,
+        is_session_main=is_session_main,
+        is_session_requested=False,
     )
 
     # set new data to update
@@ -437,6 +489,15 @@ async def post_refresh_tokens(
     expires_at = now + settings.auth.refresh_token_expire
     last_online = now
     ip = request.client.host
+    print("on refresh:")
+    print(session_id)
+    print(refresh_id)
+    print(user.id)
+    print(new_refresh_id)
+    print(expires_at)
+    print(last_online)
+    print(ip)
+    print(user_agent)
 
     # update user session in db
     updated = await db.update_user_session_on_refresh(
@@ -451,10 +512,20 @@ async def post_refresh_tokens(
     )
     # not updated, delete user session
     if not updated:
-        await db.delete_user_session(
+        # in redis
+        await remove_user_session_public_key(
+            user.id, session_id, redis
+        )
+        # in database
+        await db.set_user_session_inactive(
             db_session, session_id, user.id,
             datetime.now(UTC),
         )
+        # remove session ws connection
+        removed = await remove_user_ws_connection(user.id, session_id, redis)
+        if removed:
+            await chats_views.ws_manager.remove_connection(user.id, session_id)
+        
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "cant refresh tokens"
@@ -462,12 +533,13 @@ async def post_refresh_tokens(
 
     # return tokens and session data as model
     return schemas.UserSessionData(
-        session_id=str(session_id),
+        session_id=session_id,
         user_id=user.id,
         access_token=access_token,
         access_token_expires_at_seconds=int((now+settings.auth.access_token_expire).timestamp()),
         refresh_token=refresh_token,
         refresh_token_expires_at_seconds=int((now+settings.auth.refresh_token_expire).timestamp()),
+        is_requested=False
     )
 
 # password reseting
@@ -583,34 +655,58 @@ async def post_password_reset(
 @router.post("/logout")
 async def post_logout(
     db_session: db_session_dependency,
+    redis: redis_dependency,
+    user: User = Depends(get_current_user_from_refresh_token),
     payload: dict = Depends(get_current_user_token_payload),
 ):
-    # check paload type is not refresh
-    token_type = payload.get(auth_utils.TOKEN_TYPE_KEY)
-    if token_type != auth_utils.REFRESH_TOKEN_TYPE:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            "token type is not refresh"
-        )    
-    
     # get user session data from token payload
     session_id = payload.get("session_id")
-    user_id = payload.get("user_id")
-    print(session_id)
-    print(user_id)
 
-    # delete user session in db
-    deleted = await db.delete_user_session(
-        db_session, session_id, user_id,
+    print(session_id)
+    print(user.id)
+
+    # remove in redis
+    await remove_user_session_public_key(
+        user.id, session_id, redis
+    )
+
+    # set user session inactive in db
+    deleted = await db.set_user_session_inactive(
+        db_session, session_id, user.id,
         datetime.now(UTC),
     )
 
-    # not deleted
+    # remove session ws connection
+    removed = await remove_user_ws_connection(user.id, session_id, redis)
+    if removed:
+        await chats_views.ws_manager.remove_connection(user.id, session_id)
+
+    # not updated
     if not deleted:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "couldn't log out, no user session related to token data"
         )
+
+
+    # send session logged out in ws manager
+    ws_message = chats_schemas.WSMessage(
+        type=WSMessageType.USER_SESSIONS,
+        from_user=chats_schemas.User(
+            id=user.id,
+            username=user.username,
+            first_name=user.first_name,
+            last_name=user.last_name,
+            session_id=str(session_id),
+            sessions_public_keys={}
+        ),
+        user_sessions_action=UserSessionsAction.REMOVE_SESSION
+    )
+    print("ws_message model:", ws_message)
+
+    await chats_views.ws_manager.handle_sender_message(
+        user, session_id, ws_message, db_session, redis
+    )
 
     return {"message": "logged out"}
 
@@ -625,7 +721,6 @@ async def get_me(user: User = Depends(get_current_user_from_access_token())):
         "username": user.username,
         "created_at": user.created_at
     }
-
 
 # updating user data
 @router.patch("/me", dependencies=[Depends(allow_only_with_active_user_session)])
@@ -650,7 +745,6 @@ async def update_me(
             )
         
         conflict_column = ex.conflict_columns[0]
-
         # error with column
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -817,7 +911,166 @@ async def post_reqest_email_reset(
     
     return {"detail": "email updated"}
 
-# getting user sessions public keys
+# accepting new requested sessions
+@router.post(
+    "/sessoins/accept/{new_session_id}"
+)
+async def accept_new_requested_session(
+    new_session_id: uuid.UUID,
+    db_session: db_session_dependency,
+    redis: redis_dependency,
+    transfer_data: schemas.NewSessionTransferData,
+    user: User = Depends(get_current_user_from_access_token()),
+    payload: dict = Depends(get_current_user_token_payload),
+):  
+    # get session data from payload
+    session_id = payload["session_id"]
+
+
+    # get and check user session is main
+    user_session = await db.get_user_session(
+        db_session, session_id, user.id,
+    )
+
+    # no session or not main
+    if user_session is None or not user_session.is_main:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Session is not main"
+        )
+    
+    # get utc now
+    now = datetime.now(UTC)
+
+    print(new_session_id)
+
+    # accept and get new requested session in db
+    accepted_session = await db.set_user_sessino_accepted(
+        db_session, new_session_id, user.id, now
+    )
+
+    # no requested session
+    if accepted_session is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "No requested session by given id found"
+        )
+
+    # cache session data in redis
+    await add_user_sessions_public_keys(
+        accepted_session.user_id, {
+            str(new_session_id): accepted_session.public_key
+        }, redis
+    )
+
+    # set session not requested in ws manager
+    await chats_views.ws_manager.set_connection_not_requested(
+        accepted_session.user_id, str(new_session_id)
+    )
+
+    # create jwt tokens to login user
+    access_id = auth_utils.create_uuid()
+    access_token_expires_at = int((now+settings.auth.access_token_expire).timestamp())
+    access_token = auth_utils.create_token(
+        auth_utils.ACCESS_TOKEN_TYPE,
+        now, now + settings.auth.access_token_expire,
+        sub=str(accepted_session.user_id),
+        jti=str(access_id),
+        session_id=str(accepted_session.id),
+        user_id=accepted_session.user_id,
+        is_session_main=accepted_session.is_main,
+        is_session_requested=False,
+    )
+
+    refresh_token_expires_at = int((now+settings.auth.refresh_token_expire).timestamp())
+    refresh_token = auth_utils.create_token(
+        auth_utils.REFRESH_TOKEN_TYPE,
+        now, now + settings.auth.refresh_token_expire,
+        sub=str(accepted_session.user_id),
+        jti=str(accepted_session.refresh_id),
+        session_id=str(accepted_session.id),
+        user_id=accepted_session.user_id,
+        is_session_main=accepted_session.is_main,
+        is_session_requested=False,
+    )
+
+    # correctly parce transfer groups keys
+    transfer_data.groups_keys = {
+        g_id: (
+            # set user id and session id as encrypter
+            user.id, session_id, 
+            g_key[2], g_key[3], g_key[4]
+        ) for g_id, g_key in transfer_data.groups_keys.items()
+    }
+
+    # add user session to trans data
+    transfer_data.user_session = schemas.UserSessionData(
+        session_id=accepted_session.id,
+        user_id=accepted_session.user_id,
+        access_token=access_token,
+        access_token_expires_at_seconds=access_token_expires_at,
+        refresh_token=refresh_token,
+        refresh_token_expires_at_seconds=refresh_token_expires_at,
+        is_requested=False
+    )   
+    # add main session public key to trans data
+    transfer_data.main_session_public_key = user_session.public_key.decode()
+
+    # send new session added in ws manager
+    ws_message = chats_schemas.WSMessage(
+        type=WSMessageType.USER_SESSIONS,
+        from_user=chats_schemas.User(
+            id=user.id,
+            username=user.username,
+            first_name=user.first_name,
+            last_name=user.last_name,
+            session_id=str(accepted_session.id),
+            sessions_public_keys={ 
+                accepted_session.id: accepted_session.public_key
+            }
+        ),
+        user_sessions_action=UserSessionsAction.NEW_SESSION,
+        data=transfer_data.model_dump()
+    )
+    print("ws_message model:", ws_message)
+
+    await chats_views.ws_manager.handle_sender_message(
+        user, session_id, ws_message, db_session, redis
+    )
+
+# getting users sessions public keys
+
+# @router.api_route("/sessions/public_keys/", methods=["QUERY"])
+@router.post("/sessions/public_keys/")
+async def get_users_sessions_public_keys_endpoint(
+    db_session: db_session_dependency,
+    redis: redis_dependency,
+    users_ids: list[int],
+    # get_model: schemas.GetUsersSessions,
+    user: User = Depends(get_current_user_from_access_token()),
+): 
+    """getting sessions public keys of multiple users"""
+
+
+    # remove duplicates
+    users_ids_set = set(users_ids)
+    # with suppress(KeyError):
+    #     users_ids_set.remove(user.id)
+
+    # get in db
+    users_public_keys: dict[int, list[tuple[uuid.UUID, bytes]]] = await db.get_users_with_sessions(
+        db_session, users_ids_set
+    )
+    # no users
+    if not users_public_keys:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail="no users sessions public keys by given ids were found"
+        )
+
+    return users_public_keys
+
+
 @router.get(
     "/sessions/public_keys/{get_public_keys_user_id}",
 )
@@ -825,13 +1078,13 @@ async def get_user_sessions_public_keys_endpoint(
     get_public_keys_user_id: int,
     db_session: db_session_dependency,
     redis: redis_dependency,
-    # user: User = Depends(get_current_user_from_access_token()),
+    user: User = Depends(get_current_user_from_access_token()),
 ): 
     # get all user sessions public keys in redis
     user_sessions_public_keys = await get_user_sessions_public_keys(
         get_public_keys_user_id, redis
     )
-    user_sessions_public_keys = None
+    # user_sessions_public_keys = None
 
     # no cached public keys
     if not user_sessions_public_keys:
@@ -857,8 +1110,7 @@ async def get_user_sessions_public_keys_endpoint(
         "user_id": get_public_keys_user_id,
         "public_keys": user_sessions_public_keys
     }
-
-
+    
 @router.get("/me_or_none")
 async def get_me_or_none(
     db_session: db_session_dependency,

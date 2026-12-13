@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+tests
+pytest.ini
+.test.env
+uploads
+venv
+.git*
+celerybeat-schedule*

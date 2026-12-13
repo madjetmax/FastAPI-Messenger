@@ -12,7 +12,7 @@ class DBSettings(BaseSettings):
     port: int
     name: str
 
-    echo: bool = True
+    echo: bool = False
 
     model_config = SettingsConfigDict(
         env_file='.env',  
@@ -39,6 +39,7 @@ class Auth(BaseSettings):
     algorithm: str = "RS256"
 
     access_token_expire: timedelta = timedelta(minutes=10)
+    # access_token_expire: timedelta = timedelta(minutes=1)
     refresh_token_expire: timedelta = timedelta(days=7)
 
     username_min_len: int = 3
@@ -53,6 +54,9 @@ class Auth(BaseSettings):
 
     password_min_len: int = 8
     password_max_len: int = 50
+
+    telegram_profile_min_len: int = 3
+    telegram_profile_max_len: int = 32
 
     user_uuid_codes_alphabet: str = "ABCDEFGHJKLMNPQRSTUVWXYZ123456789"
 
@@ -86,6 +90,15 @@ class Chatting(BaseSettings):
     max_text_message_nonce_len: int = 64
 
     max_messages_load_limit: int = 20
+
+    group_name_min_len: int = 3
+    group_name_max_len: int = 100
+
+    save_private_chats_files_path: Path = BASE_DIR / "uploads/chats/private"
+    save_groups_chats_files_path: Path = BASE_DIR / "uploads/chats/groups"
+
+    max_file_size: int = 1024 * 1024 * 1024 * 4  # = 4GB
+    max_request_body_size: int = max_file_size + 1024
 
 class RedisClient(BaseSettings):
     host: str

@@ -18,4 +18,4 @@ ENTRYPOINT ["./entrypoint.sh"]
 
 # open ports
 EXPOSE 8000
-CMD ["python", "-m", "src.main"]
+# CMD ["python", "-m", "src.main"]

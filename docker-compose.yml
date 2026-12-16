@@ -8,6 +8,7 @@ services:
       - "8000:8000"
     volumes: 
       - .:/web
+    command: python -m src.main
     environment:
       - REDIS_CLIENT_HOST=redis
       - REDIS_CLIENT_PORT=6379
@@ -23,6 +24,48 @@ services:
       pg:
         condition: service_healthy
 
+  backend-celery-worker:
+    build: # "context" and "dockerfile" fields have to be under "build"
+      context: .
+      dockerfile: src/celery_tasks/Dockerfile
+
+    volumes: 
+      - .:/web
+    command: celery -A src.celery_tasks.broker worker --loglevel=info
+    environment:
+      - REDIS_CLIENT_HOST=redis
+      - REDIS_CLIENT_PORT=6379
+      - DB_HOST=pg
+      - DB_PORT=5432
+      - DB_NAME=messenger_db
+      - DB_USER=user
+      - DB_PASSWORD=password
+    depends_on:
+      redis:
+        condition: service_healthy
+      pg:
+        condition: service_healthy
+
+  backend-celery-scheduler:
+    build: # "context" and "dockerfile" fields have to be under "build"
+      context: .
+      dockerfile: src/celery_tasks/Dockerfile
+    volumes: 
+      - .:/web
+    command: celery -A src.celery_tasks.broker beat --loglevel=info
+    environment:
+      - REDIS_CLIENT_HOST=redis
+      - REDIS_CLIENT_PORT=6379
+      - DB_HOST=pg
+      - DB_PORT=5432
+      - DB_NAME=messenger_db
+      - DB_USER=user
+      - DB_PASSWORD=password
+    depends_on:
+      redis:
+        condition: service_healthy
+      pg:
+        condition: service_healthy
 
   redis:
     image: redis:alpine

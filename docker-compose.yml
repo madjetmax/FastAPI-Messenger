@@ -76,6 +76,8 @@ services:
   
   pg:
     image: postgres:16.4
+    # ports:
+    #   - "5432:5432"
     environment:
       POSTGRES_DB: messenger_db
       POSTGRES_USER: user
@@ -89,15 +91,17 @@ services:
       timeout: 5s
       retries: 2
 
-  # pgadmin:
-  #   image: dpage/pgadmin4:latest
-  #   environment:
-  #     PGADMIN_DEFAULT_EMAIL: admin@admin.org
-  #     PGADMIN_DEFAULT_PASSWORD: admin
-  #     PGADMIN_CONFIG_SERVER_MODE: 'False'
-  #   depends_on:
-  #     pg:
-  #       condition: service_healthy
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.org
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "8888:80"
+    depends_on:
+      pg:
+        condition: service_healthy
 
 volumes:
   redis_data:

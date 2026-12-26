@@ -32,8 +32,11 @@ async def app_lifespan(app: FastAPI):
     # tasks_broker.app.close()
 
 app = FastAPI(
+    debug=settings.debug,
     title=settings.project_name,
-    openapi_url=f"{settings.api_v1}/openapi.json",
+    openapi_url=settings.open_api_url,
+    docs_url =  "/docs"  if settings.debug else None,
+    redoc_url = "/redoc" if settings.debug else None,
     lifespan=app_lifespan
 )
 # include routers

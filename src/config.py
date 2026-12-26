@@ -152,8 +152,10 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8", 
     )
 
+    debug: bool = True
     project_name: str = "Messenger"
     api_v1: str = "/api/v1"
+    open_api_url: str = f"{api_v1}/openapi.json"
 
     db_settings: DBSettings = DBSettings()
     auth: Auth = Auth()

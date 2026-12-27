@@ -7,9 +7,9 @@ alembic upgrade head
 
 echo "Starting application..."
 
-mkdir uploads
-mkdir uploads/chats
-mkdir uploads/chats/private
-mkdir uploads/chats/groups
+mkdir -p uploads
+mkdir -p uploads/chats
+mkdir -p uploads/chats/private
+mkdir -p uploads/chats/groups
 
 exec "$@"

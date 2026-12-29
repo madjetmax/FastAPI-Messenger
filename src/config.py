@@ -145,6 +145,8 @@ class Emailing(BaseSettings):
 
 class Settings(BaseSettings):
     tests_mode: bool = False
+    domain: str
+    front_end_port: int
 
     model_config = SettingsConfigDict(
         env_file='.env',

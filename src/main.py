@@ -2,6 +2,9 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.middleware.cors import CORSMiddleware
+
 import uvicorn
 
 from src.middlewares import base as base_middlewares
@@ -48,7 +51,28 @@ app.include_router(
     chats_views.router,
     prefix=settings.api_v1
 )
-# set middlewares
+
+# set security middlewares
+origins = [
+    f"http://localhost:{settings.front_end_port}",
+    f"http://localhost:8000",
+    f"https://{settings.domain}"
+]
+app.add_middleware(
+    CORSMiddleware, 
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
+
+app.add_middleware(
+    TrustedHostMiddleware, allowed_hosts={
+        "localhost", settings.domain, f"*.{settings.domain}"
+    }
+)
+
+# set app middlewares
 app.add_middleware(
     base_middlewares.BaseDBSessionMiddleware
 )

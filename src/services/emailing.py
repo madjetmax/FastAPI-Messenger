@@ -22,7 +22,7 @@ def send_email(
     )
 
     # set email connection and send
-    with smtplib.SMTP("smtp.gmail.com", settings.emaling.port) as connection:
+    with smtplib.SMTP(settings.emaling.host, settings.emaling.port) as connection:
         connection.starttls()
         # login to sender
         connection.login(sender, settings.emaling.host_password)

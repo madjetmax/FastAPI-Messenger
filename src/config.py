@@ -132,6 +132,7 @@ class RedisPubSub(BaseSettings):
     )    
 
 class Emailing(BaseSettings):
+    host: str
     port: int
     host_user: str
     host_password: str
